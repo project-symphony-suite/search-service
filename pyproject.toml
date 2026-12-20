@@ -1,0 +1,41 @@
+[project]
+name = "symphony-search-service"
+version = "0.1.0"
+description = "Project Symphony search and discovery service scaffold"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "fastapi==0.168.3",
+    "uvicorn[standard]==0.40.0",
+]
+
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = ["httpx==0.28.1", "mypy==1.19.1", "pytest==9.0.3", "pytest-cov==7.0.0", "ruff==0.14.10", "pip-audit==2.10.0"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/search_service"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["search_service"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers --strict-config"
+markers = ["integration: exercise the service HTTP boundary"]
+
+[tool.coverage.run]
+branch = true
+source = ["search_service"]
