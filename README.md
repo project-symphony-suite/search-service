@@ -1,6 +1,6 @@
 # Search Service
 
-Project Symphony's Python search and discovery service. This scaffold currently provides only process health, readiness and metrics. Search indexing, OpenSearch connectivity, event consumption and business APIs are planned for later work.
+Project Symphony's Python search and discovery service. Phase 3 provides validated listing indexing and text/city search over an in-memory adapter. Data is lost on restart; OpenSearch connectivity and event-driven index updates follow Phase 4/5.
 
 ## Requirements
 
@@ -26,6 +26,8 @@ The server listens on `HTTP_ADDR` (default `0.0.0.0:8080`). Do not put real cred
 - `GET /health`: process health
 - `GET /ready`: process-only readiness; dependency checks will be added with OpenSearch/event integration.
 - `GET /metrics`: Prometheus text format
+- `PUT /v1/listings/{listingId}`: validates and indexes one listing document in memory.
+- `GET /v1/search/listings?q=...&city=...&limit=...`: returns deterministic text relevance results.
 
 Each response includes `X-Request-ID`. Structured JSON logs include that ID, method, path and status.
 
