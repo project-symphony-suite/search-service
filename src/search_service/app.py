@@ -5,12 +5,24 @@ import logging
 import os
 import re
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from typing import Protocol
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, Field
+from redis.asyncio import Redis
+from redis.exceptions import RedisError
+
+from search_service.stores import (
+    InMemoryListingIndex,
+    InMemorySearchCache,
+    ListingIndex,
+    OpenSearchListingIndex,
+    RedisSearchCache,
+    SearchCache,
+)
 
 _ADDRESS_PATTERN = re.compile(r"^(?:\[[0-9a-fA-F:]+\]|[^:]+):(\d{1,5})$")
 
@@ -44,7 +56,6 @@ def _configure_logging() -> None:
 
 _configure_logging()
 _logger = logging.getLogger("search_service")
-app = FastAPI(title="Project Symphony Search Service", version="0.1.0")
 _http_addr = _validate_address(os.getenv("HTTP_ADDR", "0.0.0.0:8080"))
 _ = _http_addr
 
@@ -57,37 +68,50 @@ class ListingDocument(BaseModel):
     price_minor: int = Field(gt=0)
 
 
-class ListingIndex(Protocol):
-    def upsert(self, document: dict[str, object]) -> None: ...
+@asynccontextmanager
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+    opensearch_url = os.getenv("OPENSEARCH_URL")
+    if opensearch_url:
+        opensearch_client = httpx.AsyncClient(base_url=opensearch_url.rstrip("/"), timeout=3.0)
+        opensearch_index = OpenSearchListingIndex(opensearch_client)
+        try:
+            await opensearch_index.initialize()
+        except Exception:
+            await opensearch_index.close()
+            raise
+        listing_index: ListingIndex = opensearch_index
+    else:
+        listing_index = InMemoryListingIndex()
 
-    def search(
-        self, terms: list[str], city: str | None, limit: int
-    ) -> list[tuple[int, dict[str, object]]]: ...
+    redis_url = os.getenv("REDIS_URL")
+    redis_client: Redis | None = None
+    if redis_url:
+        redis_client = Redis.from_url(
+            redis_url,
+            decode_responses=True,
+            socket_connect_timeout=1.0,
+            socket_timeout=1.0,
+        )
+        search_cache: SearchCache = RedisSearchCache(redis_client)
+        try:
+            await search_cache.ready()
+        except Exception:
+            await search_cache.close()
+            await listing_index.close()
+            raise
+    else:
+        search_cache = InMemorySearchCache()
+
+    application.state.listing_index = listing_index
+    application.state.search_cache = search_cache
+    try:
+        yield
+    finally:
+        await listing_index.close()
+        await search_cache.close()
 
 
-class InMemoryListingIndex:
-    def __init__(self) -> None:
-        self._items: dict[str, dict[str, object]] = {}
-
-    def upsert(self, document: dict[str, object]) -> None:
-        self._items[str(document["id"])] = document
-
-    def search(
-        self, terms: list[str], city: str | None, limit: int
-    ) -> list[tuple[int, dict[str, object]]]:
-        matches = []
-        for item in self._items.values():
-            haystack = f"{item['title']} {item['description']} {item['city']}".casefold()
-            if city is not None and str(item["city"]).casefold() != city.casefold():
-                continue
-            score = sum(haystack.count(term) for term in terms)
-            if not terms or score:
-                matches.append((score, item))
-        matches.sort(key=lambda result: (-result[0], str(result[1]["id"])))
-        return matches[:limit]
-
-
-_listing_index: ListingIndex = InMemoryListingIndex()
+app = FastAPI(title="Project Symphony Search Service", version="0.1.0", lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -117,8 +141,15 @@ async def health() -> dict[str, str]:
 
 
 @app.get("/ready")
-async def ready() -> dict[str, str]:
-    return {"status": "ready", "scope": "process-only"}
+async def ready(request: Request) -> dict[str, str]:
+    listing_index: ListingIndex = request.app.state.listing_index
+    search_cache: SearchCache = request.app.state.search_cache
+    try:
+        await listing_index.ready()
+        await search_cache.ready()
+    except (httpx.HTTPError, RedisError) as error:
+        raise HTTPException(status_code=503, detail="search dependency unavailable") from error
+    return {"status": "ready"}
 
 
 @app.get("/metrics", response_class=Response)
@@ -132,19 +163,53 @@ async def metrics() -> Response:
 
 
 @app.put("/v1/listings/{listing_id}")
-async def index_listing(listing_id: str, document: ListingDocument) -> dict[str, str]:
+async def index_listing(
+    listing_id: str, document: ListingDocument, request: Request
+) -> dict[str, str]:
     if listing_id != document.id:
         raise HTTPException(status_code=400, detail="path and document IDs must match")
-    _listing_index.upsert(document.model_dump())
+    listing_index: ListingIndex = request.app.state.listing_index
+    search_cache: SearchCache = request.app.state.search_cache
+    try:
+        await listing_index.upsert(document.model_dump())
+    except httpx.HTTPError as error:
+        raise HTTPException(status_code=503, detail="search index unavailable") from error
+    try:
+        await search_cache.invalidate()
+    except RedisError:
+        _logger.exception("search_cache_invalidation_failed")
     return {"id": listing_id, "status": "indexed"}
 
 
 @app.get("/v1/search/listings")
 async def search_listings(
-    q: str = "", city: str | None = None, limit: int = 20
+    request: Request, q: str = "", city: str | None = None, limit: int = 20
 ) -> dict[str, object]:
     if len(q) > 200 or (city is not None and len(city) > 100) or not 1 <= limit <= 100:
         raise HTTPException(status_code=400, detail="invalid search parameters")
     terms = q.casefold().split()
-    matches = _listing_index.search(terms, city, limit)
-    return {"items": [item for _, item in matches[:limit]], "total": len(matches)}
+    request_key = json.dumps(
+        [terms, city.casefold() if city is not None else None, limit],
+        separators=(",", ":"),
+    )
+    listing_index: ListingIndex = request.app.state.listing_index
+    search_cache: SearchCache = request.app.state.search_cache
+    try:
+        cached = await search_cache.get(request_key)
+        if cached is not None:
+            return cached
+    except (RedisError, ValueError):
+        _logger.exception("search_cache_read_failed")
+    try:
+        matches, total = await listing_index.search(terms, city, limit)
+    except httpx.HTTPError as error:
+        raise HTTPException(status_code=503, detail="search index unavailable") from error
+    response: dict[str, object] = {
+        "items": [item for _, item in matches[:limit]],
+        "total": total,
+    }
+    try:
+        await search_cache.set(request_key, response)
+    except RedisError:
+        _logger.exception("search_cache_write_failed")
+    return response

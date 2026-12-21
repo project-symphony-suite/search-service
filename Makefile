@@ -13,10 +13,10 @@ typecheck:
 	uv run --locked mypy src tests
 
 test:
-	uv run --locked pytest --cov=search_service --cov-fail-under=80
+	uv run --locked pytest -m 'not integration' --cov=search_service --cov-fail-under=80
 
 test-integration:
-	uv run --locked pytest -m integration
+	OPENSEARCH_URL="$${OPENSEARCH_URL:-http://127.0.0.1:9200}" REDIS_URL="$${REDIS_URL:-redis://127.0.0.1:6379}" uv run --locked pytest -m integration
 
 build:
 	uv build
@@ -25,7 +25,7 @@ scan:
 	uv run --locked pip-audit
 	gitleaks dir . --no-banner
 
-check: fmt-check lint typecheck test build scan
+check: fmt-check lint typecheck test test-integration build scan
 
 hooks:
 	git config core.hooksPath .githooks
