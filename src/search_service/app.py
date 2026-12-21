@@ -7,6 +7,7 @@ import re
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from typing import Protocol
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -46,7 +47,6 @@ _logger = logging.getLogger("search_service")
 app = FastAPI(title="Project Symphony Search Service", version="0.1.0")
 _http_addr = _validate_address(os.getenv("HTTP_ADDR", "0.0.0.0:8080"))
 _ = _http_addr
-_listings: dict[str, dict[str, object]] = {}
 
 
 class ListingDocument(BaseModel):
@@ -55,6 +55,39 @@ class ListingDocument(BaseModel):
     description: str = Field(default="", max_length=2000)
     city: str = Field(min_length=1, max_length=100)
     price_minor: int = Field(gt=0)
+
+
+class ListingIndex(Protocol):
+    def upsert(self, document: dict[str, object]) -> None: ...
+
+    def search(
+        self, terms: list[str], city: str | None, limit: int
+    ) -> list[tuple[int, dict[str, object]]]: ...
+
+
+class InMemoryListingIndex:
+    def __init__(self) -> None:
+        self._items: dict[str, dict[str, object]] = {}
+
+    def upsert(self, document: dict[str, object]) -> None:
+        self._items[str(document["id"])] = document
+
+    def search(
+        self, terms: list[str], city: str | None, limit: int
+    ) -> list[tuple[int, dict[str, object]]]:
+        matches = []
+        for item in self._items.values():
+            haystack = f"{item['title']} {item['description']} {item['city']}".casefold()
+            if city is not None and str(item["city"]).casefold() != city.casefold():
+                continue
+            score = sum(haystack.count(term) for term in terms)
+            if not terms or score:
+                matches.append((score, item))
+        matches.sort(key=lambda result: (-result[0], str(result[1]["id"])))
+        return matches[:limit]
+
+
+_listing_index: ListingIndex = InMemoryListingIndex()
 
 
 @app.middleware("http")
@@ -102,7 +135,7 @@ async def metrics() -> Response:
 async def index_listing(listing_id: str, document: ListingDocument) -> dict[str, str]:
     if listing_id != document.id:
         raise HTTPException(status_code=400, detail="path and document IDs must match")
-    _listings[listing_id] = document.model_dump()
+    _listing_index.upsert(document.model_dump())
     return {"id": listing_id, "status": "indexed"}
 
 
@@ -113,13 +146,5 @@ async def search_listings(
     if len(q) > 200 or (city is not None and len(city) > 100) or not 1 <= limit <= 100:
         raise HTTPException(status_code=400, detail="invalid search parameters")
     terms = q.casefold().split()
-    matches = []
-    for item in _listings.values():
-        haystack = f"{item['title']} {item['description']} {item['city']}".casefold()
-        if city is not None and str(item["city"]).casefold() != city.casefold():
-            continue
-        score = sum(haystack.count(term) for term in terms)
-        if not terms or score:
-            matches.append((score, item))
-    matches.sort(key=lambda result: (-result[0], str(result[1]["id"])))
+    matches = _listing_index.search(terms, city, limit)
     return {"items": [item for _, item in matches[:limit]], "total": len(matches)}
