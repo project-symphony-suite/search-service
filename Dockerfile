@@ -1,6 +1,6 @@
 FROM python:3.12.12-slim AS build
 WORKDIR /app
-RUN pip install --no-cache-dir uv==0.9.18
+RUN pip install --no-cache-dir uv==0.12.8
 COPY pyproject.toml ./
 COPY src ./src
 RUN uv build

@@ -5,7 +5,7 @@ Project Symphony's Python search and discovery service. With `OPENSEARCH_URL`, v
 ## Requirements
 
 - Python 3.12.12 (`.python-version`)
-- uv 0.9.18, Gitleaks 8.30.1
+- uv 0.12.8, Gitleaks 8.30.1
 - Docker for image builds
 
 Install the pinned toolchain with `uv tool install ruff==0.14.10`, `uv tool install mypy==1.19.1`, and `uv tool install pip-audit==2.10.0`. Install Gitleaks 8.30.1 using your platform package manager.
@@ -43,3 +43,7 @@ Run `make hooks` once per checkout, then `make check`. Individual commands follo
 docker build -t search-service:local .
 docker run --rm -p 8080:8080 search-service:local
 ```
+
+## Pull request checks
+
+GitHub runs `Required quality` on pull requests and merge groups using `make check` with disposable service containers. Locally, run the same checks with the dependencies above, then run `bash scripts/scan-image.sh` with Docker running. Docker pulls Trivy 0.69.3 automatically. A high or critical image vulnerability or a scan failure blocks this check. Fix the underlying issue and rerun the checks before merging.
