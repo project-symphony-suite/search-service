@@ -3,6 +3,7 @@ RUN apk upgrade --no-cache
 WORKDIR /app
 
 FROM base AS build
+RUN apk add --no-cache build-base
 RUN pip install --no-cache-dir uv==0.12.8
 COPY pyproject.toml uv.lock ./
 COPY src ./src
