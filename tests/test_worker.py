@@ -237,3 +237,79 @@ async def live() -> None:
             await admin.delete_topics(topics)
             await admin.close()
             await client.delete(f"/{index}")
+
+
+@pytest.mark.parametrize(
+    "status,attempts,reason",
+    [
+        (422, 1, "store_rejected"),
+        (429, 3, "store_unavailable"),
+        (503, 3, "store_unavailable"),
+    ],
+)
+def test_projection_retry_policy(status: int, attempts: int, reason: str) -> None:
+    request = httpx.Request("POST", "http://store.test")
+    response = httpx.Response(status, request=request)
+    project = AsyncMock(
+        side_effect=httpx.HTTPStatusError("store error", request=request, response=response)
+    )
+    publish = AsyncMock()
+    with patch("asyncio.sleep", new_callable=AsyncMock) as sleep:
+        asyncio.run(deliver(sample(), project, publish))
+        assert sleep.await_count == attempts - 1
+    assert project.await_count == attempts
+    publish.assert_awaited_once()
+    assert publish.await_args is not None
+    assert json.loads(publish.await_args.args[1])["reason"] == reason
+
+
+@pytest.mark.parametrize("status", [200, 400, 403])
+def test_projection_setup_when_index_missing(status: int) -> None:
+    async def exercise() -> None:
+        requests: list[httpx.Request] = []
+
+        def handle(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            if len(requests) == 1:
+                return httpx.Response(404)
+            if request.method == "PUT" and request.url.path == "/booking_state_v1":
+                assert json.loads(request.content)["mappings"]["properties"]["revision"] == {
+                    "type": "integer"
+                }
+                return httpx.Response(
+                    status, json={"error": {"type": "resource_already_exists_exception"}}
+                )
+            return httpx.Response(200)
+
+        async with httpx.AsyncClient(
+            base_url="http://search.test", transport=httpx.MockTransport(handle)
+        ) as client:
+            if status == 403:
+                with pytest.raises(httpx.HTTPStatusError):
+                    await worker.projection(client)
+                return
+            project = await worker.projection(client)
+            await project(decode(sample(saga=True)))
+            assert [r.method for r in requests] == ["HEAD", "PUT", "HEAD", "PUT"]
+            assert requests[-1].url.params["version_type"] == "external"
+
+    asyncio.run(exercise())
+
+
+def test_worker_closes_store_after_broker_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OPENSEARCH_URL", "http://store.test")
+
+    monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "broker.test:9092")
+    project = AsyncMock()
+    with (
+        patch.object(worker, "projection", return_value=project) as setup,
+        patch.object(worker, "consume", side_effect=TimeoutError) as consume,
+        pytest.raises(TimeoutError),
+    ):
+        asyncio.run(worker.main())
+    consume.assert_awaited_once_with(project, "broker.test:9092")
+    assert setup.await_args is not None
+    client = setup.await_args.args[0]
+    assert isinstance(client, httpx.AsyncClient)
+    assert client.base_url.host == "store.test"
+    assert client.is_closed
