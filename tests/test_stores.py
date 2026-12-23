@@ -6,9 +6,15 @@ from typing import cast
 from unittest.mock import AsyncMock
 
 import httpx
+import pytest
 from redis.asyncio import Redis
 
-from search_service.stores import OpenSearchListingIndex, RedisSearchCache
+from search_service.stores import (
+    InMemoryListingIndex,
+    InMemorySearchCache,
+    OpenSearchListingIndex,
+    RedisSearchCache,
+)
 
 
 def test_opensearch_adapter_creates_mapping_upserts_and_searches() -> None:
@@ -83,5 +89,37 @@ def test_redis_search_cache_uses_epoch_and_ttl() -> None:
         assert client.set.await_args.kwargs["ex"] == 30
         await cache.invalidate()
         client.incr.assert_awaited_once_with(RedisSearchCache.epoch_key)
+
+    asyncio.run(exercise())
+
+
+def test_invalid_upstream_payloads() -> None:
+    async def exercise() -> None:
+        client = AsyncMock()
+        client.get.side_effect = [b"4", "null", None, None]
+        cache = RedisSearchCache(client)
+        with pytest.raises(ValueError):
+            await cache.get("bad")
+        assert await cache.get("missing") is None
+        transport = httpx.MockTransport(lambda _: httpx.Response(200, json={"hits": None}))
+        async with httpx.AsyncClient(base_url="http://search.test", transport=transport) as http:
+            index = OpenSearchListingIndex(http)
+            await index.initialize()
+            with pytest.raises(ValueError):
+                await index.search([], None, 3)
+
+    asyncio.run(exercise())
+
+
+def test_expired_cache_and_filtered_results() -> None:
+    async def exercise() -> None:
+        cache = InMemorySearchCache()
+        cache.ttl_seconds = 0
+        await cache.set("stale", {"items": [], "total": 0})
+        assert await cache.get("stale") is None
+        index = InMemoryListingIndex()
+        await index.upsert({"id": "1", "title": "Coast", "city": "Goa", "description": "stay"})
+        assert await index.search([], "Delhi", 1) == ([], 0)
+        assert await index.search(["snow"], None, 1) == ([], 0)
 
     asyncio.run(exercise())

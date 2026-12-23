@@ -53,6 +53,11 @@ jobs:
           pipx install uv==0.12.8
           uv python install 3.12.12
           uv sync --locked
-      - run: make check
+      - name: Pin Node for Pyright
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.14.0'
+      - name: Strict analysis, coverage, integration tests and scans
+        run: make check
       - name: Build and scan production image
         run: bash scripts/scan-image.sh
