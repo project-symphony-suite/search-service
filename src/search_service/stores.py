@@ -8,6 +8,7 @@ from typing import Protocol
 from urllib.parse import quote
 
 import httpx
+from pydantic import BaseModel, Field, FiniteFloat, NonNegativeInt
 from redis.asyncio import Redis
 
 Listing = dict[str, object]
@@ -36,7 +37,7 @@ class InMemoryListingIndex:
     async def search(
         self, terms: list[str], city: str | None, limit: int
     ) -> tuple[list[tuple[float, Listing]], int]:
-        matches = []
+        matches: list[tuple[float, Listing]] = []
         for item in self._items.values():
             haystack = f"{item['title']} {item['description']} {item['city']}".casefold()
             if city is not None and str(item["city"]).casefold() != city.casefold():
@@ -54,6 +55,29 @@ class InMemoryListingIndex:
         return None
 
 
+class Total(BaseModel):
+    value: NonNegativeInt
+
+
+class Hit(BaseModel):
+    source: Listing = Field(alias="_source")
+    score: FiniteFloat | None = Field(None, alias="_score")
+
+
+class Hits(BaseModel):
+    hits: list[Hit]
+    total: Total | NonNegativeInt
+
+
+class SearchResponse(BaseModel):
+    hits: Hits
+
+
+class CachedResponse(BaseModel):
+    items: list[Listing]
+    total: NonNegativeInt
+
+
 class OpenSearchListingIndex:
     index_name = "listings_v1"
 
@@ -62,7 +86,7 @@ class OpenSearchListingIndex:
 
     async def initialize(self) -> None:
         response = await self._client.head(f"/{self.index_name}")
-        if response.status_code == httpx.codes.NOT_FOUND:
+        if response.status_code == 404:
             response = await self._client.put(
                 f"/{self.index_name}",
                 json={
@@ -118,15 +142,12 @@ class OpenSearchListingIndex:
             json={"size": limit, "query": query, "sort": [{"_score": "desc"}, {"_id": "asc"}]},
         )
         response.raise_for_status()
-        payload = response.json()
-        hits = payload["hits"]["hits"]
-        total_payload = payload["hits"]["total"]
-        total = int(total_payload["value"] if isinstance(total_payload, dict) else total_payload)
-        results = []
-        for hit in hits:
-            source = dict(hit["_source"])
-            source.pop("city_normalized", None)
-            results.append((float(hit.get("_score") or 0.0), source))
+        page = SearchResponse.model_validate_json(response.content, strict=True).hits
+        total = page.total.value if isinstance(page.total, Total) else page.total
+        results: list[tuple[float, Listing]] = []
+        for hit in page.hits:
+            hit.source.pop("city_normalized", None)
+            results.append((hit.score or 0.0, hit.source))
         return results, total
 
     async def ready(self) -> None:
@@ -207,10 +228,7 @@ class RedisSearchCache:
         value = await self._client.get(await self._key(request_key))
         if value is None:
             return None
-        decoded = json.loads(value)
-        if not isinstance(decoded, dict):
-            raise ValueError("invalid cached search response")
-        return decoded
+        return CachedResponse.model_validate_json(value, strict=True).model_dump()
 
     async def set(self, request_key: str, value: SearchResult) -> None:
         await self._client.set(await self._key(request_key), json.dumps(value), ex=self.ttl_seconds)
@@ -219,7 +237,7 @@ class RedisSearchCache:
         await self._client.incr(self.epoch_key)
 
     async def ready(self) -> None:
-        await self._client.ping()
+        await self._client.get(self.epoch_key)
 
     async def close(self) -> None:
         await self._client.aclose()
