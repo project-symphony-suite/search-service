@@ -1,6 +1,7 @@
 """Check actual module entry points without opening network listeners."""
 
 import runpy
+import sys
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -82,3 +83,12 @@ def test_cache_outage_falls_back_to_index(monkeypatch: pytest.MonkeyPatch) -> No
         assert client.put("/v1/listings/1", json=payload).status_code == 200
         cache.get.side_effect = RedisError("offline")
         assert client.get("/v1/search/listings").json() == {"items": [payload], "total": 1}
+
+
+def test_worker_cli_requires_store_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The worker is already imported by unit tests. Run it as a fresh CLI module.
+    module = "search_service.worker"
+    monkeypatch.delitem(sys.modules, module, raising=False)
+    monkeypatch.delenv("OPENSEARCH_URL", raising=False)
+    with pytest.raises(KeyError, match="OPENSEARCH_URL"):
+        runpy.run_module(module, run_name="__main__")
