@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Project Symphony search and discovery service scaffold"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "aiokafka==0.15.0",
     "fastapi==0.168.3",
     "httpx==0.28.1",
     "redis==8.2.1",
@@ -30,7 +31,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-mypy_path = "src"
+mypy_path = ["src", "typings"]
 packages = ["search_service"]
 
 [tool.pytest.ini_options]
