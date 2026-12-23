@@ -1,15 +1,16 @@
-FROM python:3.12.12-slim AS build
+FROM python:3.12-alpine@sha256:3ed2b2d6f92e4b4fce1ae0ea0e6759f05799626387ec288962e947565ab7d3dc AS base
+RUN apk upgrade --no-cache
 WORKDIR /app
-RUN pip install --no-cache-dir uv==0.9.18
-COPY pyproject.toml ./
-COPY src ./src
-RUN uv build
 
-FROM python:3.12.12-slim
-WORKDIR /app
-RUN useradd --system --uid 10001 app
-COPY --from=build /app/dist /dist
-RUN pip install --no-cache-dir /dist/*.whl && rm -rf /dist
+FROM base AS build
+RUN pip install --no-cache-dir uv==0.12.8
+COPY pyproject.toml uv.lock ./
+COPY src ./src
+RUN uv sync --locked --no-dev --no-editable
+
+FROM base
+RUN adduser -S -u 10001 app
+COPY --from=build /app/.venv /app/.venv
 USER 10001
 EXPOSE 8080
-CMD ["python", "-m", "search_service"]
+CMD ["/app/.venv/bin/python", "-m", "search_service"]
