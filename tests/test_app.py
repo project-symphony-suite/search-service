@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Iterator
+from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
@@ -131,3 +132,10 @@ def test_redis_search_cache_is_invalidated_after_upsert(client: TestClient) -> N
     result = client.get("/v1/search/listings", params=params)
     assert result.status_code == 200
     assert result.json()["total"] == 0
+
+
+def test_cached_response_avoids_second_search(client: TestClient) -> None:
+    with patch("search_service.stores.InMemoryListingIndex.search", return_value=([], 0)) as search:
+        for _ in range(2):
+            assert client.get("/v1/search/listings").json() == {"items": [], "total": 0}
+        search.assert_awaited_once()

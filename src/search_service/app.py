@@ -28,7 +28,7 @@ from search_service.stores import (
 _ADDRESS_PATTERN = re.compile(r"^(?:\[[0-9a-fA-F:]+\]|[^:]+):(\d{1,5})$")
 
 
-def _validate_address(value: str) -> str:
+def validate_address(value: str) -> str:
     match = _ADDRESS_PATTERN.fullmatch(value)
     if match is None or not 1 <= int(match.group(1)) <= 65535:
         raise ValueError("HTTP_ADDR must be a host and port from 1 to 65535")
@@ -57,7 +57,7 @@ def _configure_logging() -> None:
 
 _configure_logging()
 _logger = logging.getLogger("search_service")
-_http_addr = _validate_address(os.getenv("HTTP_ADDR", "0.0.0.0:8080"))
+_http_addr = validate_address(os.getenv("HTTP_ADDR", "0.0.0.0:8080"))
 _ = _http_addr
 
 

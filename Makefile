@@ -14,7 +14,7 @@ typecheck:
 	uv run --locked pyright --warnings
 
 test:
-	uv run --locked pytest -m 'not integration' --cov=search_service --cov-fail-under=80
+	uv run --locked pytest -m 'not integration' --cov=search_service --cov-fail-under=95
 	uv run --locked coverage json -o - | uv run --locked python scripts/coverage_gate.py
 
 test-integration:

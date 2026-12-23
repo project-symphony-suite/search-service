@@ -69,6 +69,6 @@ Run `make check` with the same services online. The live test creates and remove
 Run `make check` before pushing. The GitHub **Required quality** job runs
 the same checks, followed by the image scan. Strict mypy and Pyright check
 source, tests and coverage tooling. Ruff checks async calls and exception
-handling. Pytest treats warnings as errors. Unit tests must cover at least
-80% of lines and 75% of branches, in addition to the 80% combined minimum.
+handling. Pytest treats warnings as errors. Unit tests must cover more than 95% of lines and more
+than 95% of branches. The gate compares unrounded counts for each metric.
 Integration tests run separately against the dependencies documented above.
