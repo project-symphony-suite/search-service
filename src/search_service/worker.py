@@ -9,6 +9,13 @@ from aiokafka import AIOKafkaConsumer, AIOKafkaProducer, TopicPartition
 
 from .events import GROUP, TOPICS, Event, Message, Project, deliver
 
+BOOKING_STATUS = {
+    "booking.created": "PENDING_PAYMENT",
+    "booking.confirmed": "CONFIRMED",
+    "booking.cancelled": "CANCELLED",
+    "booking.expired": "EXPIRED",
+}
+
 
 async def projection(client: httpx.AsyncClient, index: str = "booking_state_v1") -> Project:
     path = f"/{index}"
@@ -28,10 +35,10 @@ async def projection(client: httpx.AsyncClient, index: str = "booking_state_v1")
     (await client.head(path)).raise_for_status()
 
     async def upsert(event: Event) -> None:
-        data = event.payload.model_dump(mode="json", exclude={"customer_user_id"})
-        data["status"] = (
-            "CANCELLED" if event.event_type == "booking.cancelled" else "PENDING_PAYMENT"
+        data = event.payload.model_dump(
+            mode="json", include={"booking_id", "property_unit_id", "revision"}
         )
+        data["status"] = BOOKING_STATUS[event.event_type]
         response = await client.put(
             f"{path}/_doc/{event.aggregate_id}",
             params={"version_type": "external", "version": event.payload.revision},

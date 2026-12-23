@@ -16,7 +16,15 @@ requires = ["hatchling==1.27.0"]
 build-backend = "hatchling.build"
 
 [dependency-groups]
-dev = ["mypy==1.19.1", "pytest==9.0.3", "pytest-cov==7.0.0", "ruff==0.14.10", "pip-audit==2.10.0"]
+dev = [
+    "mypy==1.19.1",
+    "pytest==9.0.3",
+    "pytest-cov==7.0.0",
+    "ruff==0.14.10",
+    "pip-audit==2.10.0",
+    "pyright==1.1.414",
+    "httpx2==2.18.1",
+]
 
 [tool.ruff]
 target-version = "py312"
@@ -26,7 +34,7 @@ line-length = 100
 packages = ["src/search_service"]
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
+select = ["E", "F", "I", "UP", "B", "SIM", "ASYNC", "RUF006", "BLE", "FURB", "RSE", "PLE", "PLW", "RET", "DTZ"]
 
 [tool.mypy]
 python_version = "3.12"
@@ -36,9 +44,20 @@ packages = ["search_service"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "--strict-markers --strict-config"
+addopts = "--strict-markers --strict-config -W error"
 markers = ["integration: exercise the service HTTP boundary"]
 
 [tool.coverage.run]
 branch = true
 source = ["search_service"]
+
+[tool.pyright]
+typeCheckingMode = "strict"
+pythonVersion = "3.12"
+include = ["src", "tests", "scripts"]
+extraPaths = ["src"]
+stubPath = "typings"
+venvPath = "."
+venv = ".venv"
+reportUnusedCoroutine = "error"
+reportUnnecessaryTypeIgnoreComment = "error"

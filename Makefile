@@ -10,10 +10,12 @@ lint:
 	uv run --locked ruff check .
 
 typecheck:
-	uv run --locked mypy src tests
+	uv run --locked mypy src tests scripts
+	uv run --locked pyright --warnings
 
 test:
-	uv run --locked pytest -m 'not integration' --cov=search_service --cov-fail-under=80
+	uv run --locked pytest -m 'not integration' --cov=search_service --cov-fail-under=95
+	uv run --locked coverage json -o - | uv run --locked python scripts/coverage_gate.py
 
 test-integration:
 	OPENSEARCH_URL="$${OPENSEARCH_URL:-http://127.0.0.1:9200}" REDIS_URL="$${REDIS_URL:-redis://127.0.0.1:6379}" uv run --locked pytest -m integration

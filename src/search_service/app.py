@@ -5,9 +5,10 @@ import logging
 import os
 import re
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from typing import Protocol
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -27,7 +28,7 @@ from search_service.stores import (
 _ADDRESS_PATTERN = re.compile(r"^(?:\[[0-9a-fA-F:]+\]|[^:]+):(\d{1,5})$")
 
 
-def _validate_address(value: str) -> str:
+def validate_address(value: str) -> str:
     match = _ADDRESS_PATTERN.fullmatch(value)
     if match is None or not 1 <= int(match.group(1)) <= 65535:
         raise ValueError("HTTP_ADDR must be a host and port from 1 to 65535")
@@ -56,7 +57,7 @@ def _configure_logging() -> None:
 
 _configure_logging()
 _logger = logging.getLogger("search_service")
-_http_addr = _validate_address(os.getenv("HTTP_ADDR", "0.0.0.0:8080"))
+_http_addr = validate_address(os.getenv("HTTP_ADDR", "0.0.0.0:8080"))
 _ = _http_addr
 
 
@@ -68,8 +69,28 @@ class ListingDocument(BaseModel):
     price_minor: int = Field(gt=0)
 
 
+class RedisFactory(Protocol):
+    """Only use supported connection options from redis-py's open kwargs."""
+
+    @classmethod
+    def from_url(
+        cls,
+        url: str,
+        *,
+        decode_responses: bool,
+        socket_connect_timeout: float,
+        socket_timeout: float,
+    ) -> Redis: ...
+
+
+def _redis_client(url: str, factory: type[RedisFactory] = Redis) -> Redis:
+    return factory.from_url(
+        url, decode_responses=True, socket_connect_timeout=1.0, socket_timeout=1.0
+    )
+
+
 @asynccontextmanager
-async def lifespan(application: FastAPI) -> AsyncIterator[None]:
+async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
     opensearch_url = os.getenv("OPENSEARCH_URL")
     if opensearch_url:
         opensearch_client = httpx.AsyncClient(base_url=opensearch_url.rstrip("/"), timeout=3.0)
@@ -86,12 +107,7 @@ async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     redis_url = os.getenv("REDIS_URL")
     redis_client: Redis | None = None
     if redis_url:
-        redis_client = Redis.from_url(
-            redis_url,
-            decode_responses=True,
-            socket_connect_timeout=1.0,
-            socket_timeout=1.0,
-        )
+        redis_client = _redis_client(redis_url)
         search_cache: SearchCache = RedisSearchCache(redis_client)
         try:
             await search_cache.ready()
@@ -172,7 +188,7 @@ async def index_listing(
     search_cache: SearchCache = request.app.state.search_cache
     try:
         await listing_index.upsert(document.model_dump())
-    except httpx.HTTPError as error:
+    except (httpx.HTTPError, ValueError) as error:
         raise HTTPException(status_code=503, detail="search index unavailable") from error
     try:
         await search_cache.invalidate()
@@ -202,7 +218,7 @@ async def search_listings(
         _logger.exception("search_cache_read_failed")
     try:
         matches, total = await listing_index.search(terms, city, limit)
-    except httpx.HTTPError as error:
+    except (httpx.HTTPError, ValueError) as error:
         raise HTTPException(status_code=503, detail="search index unavailable") from error
     response: dict[str, object] = {
         "items": [item for _, item in matches[:limit]],
