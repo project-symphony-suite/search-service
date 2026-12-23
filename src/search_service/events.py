@@ -21,6 +21,41 @@ class Booking(BaseModel):
     property_unit_id: UUID
     customer_user_id: UUID
     revision: StrictInt
+    payment_id: UUID | None = None
+    amount_minor: StrictInt | None = Field(default=None, gt=0, le=9007199254740991)
+    currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
+    expires_at: str | None = Field(
+        default=None, pattern=r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$"
+    )
+
+    def validate_transition(self, kind: str) -> None:
+        # Legacy creation and cancellation had no payment context.
+        saga_fields = {"amount_minor", "currency", "expires_at", "payment_id"}
+        present = self.model_fields_set & saga_fields
+        if not present and (kind, self.revision) in {
+            ("booking.created", 1),
+            ("booking.cancelled", 2),
+        }:
+            return
+        if self.payment_id is None:
+            raise ValueError("missing saga payment ID")
+        if kind == "booking.created":
+            if (
+                self.revision != 1
+                or self.amount_minor is None
+                or self.currency is None
+                or self.expires_at is None
+            ):
+                raise ValueError("incomplete booking creation")
+            datetime.fromisoformat(self.expires_at)
+            return
+        revisions = {
+            "booking.confirmed": (2,),
+            "booking.expired": (2,),
+            "booking.cancelled": (2, 3),
+        }
+        if self.revision not in revisions.get(kind, ()):
+            raise ValueError("invalid booking transition")
 
 
 class Event(BaseModel):
@@ -51,8 +86,7 @@ def decode(message: Message) -> Event:
     payload = event.payload
     domain = "booking"
     identifier = payload.booking_id
-    if payload.revision != {"booking.created": 1, "booking.cancelled": 2}.get(event.event_type):
-        raise ValueError("invalid booking revision")
+    payload.validate_transition(event.event_type)
     if (
         event.event_version != 1
         or event.aggregate_type != domain

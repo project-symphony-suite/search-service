@@ -17,14 +17,21 @@ BOOKING = str(uuid4())
 PAYMENT = str(uuid4())
 
 
-def sample(kind: str = "booking.created") -> Message:
+def sample(
+    kind: str = "booking.created", *, saga: bool = False, revision: int | None = None
+) -> Message:
     domain = kind.split(".")[0]
     identifier = BOOKING if domain == "booking" else PAYMENT
     payload: dict[str, object] = {"booking_id": BOOKING, "customer_user_id": str(uuid4())}
     if domain == "booking":
         payload.update(
-            property_unit_id=str(uuid4()), revision=2 if kind == "booking.cancelled" else 1
+            property_unit_id=str(uuid4()),
+            revision=revision if revision is not None else (1 if kind == "booking.created" else 2),
         )
+        if saga:
+            payload["payment_id"] = PAYMENT
+            if kind == "booking.created":
+                payload.update(amount_minor=100, currency="USD", expires_at="2030-01-01T10:00:00Z")
     else:
         payload.update(payment_id=PAYMENT, amount_minor=100, currency="USD")
     body = {
@@ -40,6 +47,66 @@ def sample(kind: str = "booking.created") -> Message:
         "extra": True,
     }
     return Message(f"ps.{domain}.v1", 0, 0, identifier.encode(), json.dumps(body).encode())
+
+
+@pytest.mark.parametrize(
+    "kind, revision",
+    [
+        ("booking.created", 1),
+        ("booking.confirmed", 2),
+        ("booking.expired", 2),
+        ("booking.cancelled", 2),
+        ("booking.cancelled", 3),
+    ],
+)
+def test_saga_events(kind: str, revision: int) -> None:
+    event = decode(sample(kind, saga=True, revision=revision))
+    assert str(event.payload.payment_id) == PAYMENT
+
+
+@pytest.mark.parametrize(
+    "kind,revision",
+    [
+        ("booking.created", 2),
+        ("booking.confirmed", 3),
+        ("booking.expired", 1),
+        ("booking.cancelled", 4),
+    ],
+)
+def test_wrong_revision(kind: str, revision: int) -> None:
+    with pytest.raises(ValueError):
+        decode(sample(kind, saga=True, revision=revision))
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("currency", "usd"),
+        ("amount_minor", 0),
+        ("amount_minor", 9007199254740992),
+        ("expires_at", "2030-02-31T10:00:00Z"),
+        ("payment_id", None),
+    ],
+)
+def test_invalid_creation(field: str, value: object) -> None:
+    message = sample(saga=True)
+    assert message.value
+    body = json.loads(message.value)
+    body["payload"][field] = value
+    with pytest.raises(ValueError):
+        decode(Message(message.topic, 0, 0, message.key, json.dumps(body).encode()))
+    del body["payload"][field]
+    with pytest.raises(ValueError):
+        decode(Message(message.topic, 0, 0, message.key, json.dumps(body).encode()))
+
+
+def test_legacy_boundaries() -> None:
+    decode(sample("booking.cancelled"))
+    for kind in ("booking.expired", "booking.confirmed"):
+        with pytest.raises(ValueError):
+            decode(sample(kind))
+    with pytest.raises(ValueError):
+        decode(sample("booking.cancelled", revision=3))
 
 
 def test_retries() -> None:
@@ -92,12 +159,23 @@ def test_dead_letter_commit(failed: bool) -> None:
         consumer.stop.assert_awaited_once()
 
 
-def test_projection() -> None:
+@pytest.mark.parametrize(
+    "kind,status",
+    [
+        ("booking.confirmed", "CONFIRMED"),
+        ("booking.expired", "EXPIRED"),
+        ("booking.cancelled", "CANCELLED"),
+        ("booking.created", "PENDING_PAYMENT"),
+    ],
+)
+def test_projection(kind: str, status: str) -> None:
     async def exercise() -> None:
         def handle(request: httpx.Request) -> httpx.Response:
             if request.method == "PUT":
                 assert b"customer_user_id" not in request.content
-                assert request.url.params["version"] == "2"
+                assert request.url.params["version"] == ("1" if kind == "booking.created" else "2")
+                assert json.loads(request.content)["status"] == status
+                assert b"amount_minor" not in request.content
                 return httpx.Response(
                     409, json={"error": {"type": "version_conflict_engine_exception"}}
                 )
@@ -107,7 +185,7 @@ def test_projection() -> None:
             base_url="http://store", transport=httpx.MockTransport(handle)
         ) as client:
             project = await worker.projection(client)
-            await project(decode(sample("booking.cancelled")))
+            await project(decode(sample(kind, saga=True)))
 
     asyncio.run(exercise())
 
@@ -137,18 +215,22 @@ async def live() -> None:
             await admin.create_topics([NewTopic(t, 1, 1) for t in topics])
             await producer.start()
             project = await worker.projection(client, index)
-            valid = sample("booking.cancelled")
-            events = [valid, valid, sample()]
+            valid = sample("booking.cancelled", saga=True, revision=3)
+            confirmed = sample("booking.confirmed", saga=True)
+            events = [sample(saga=True), confirmed, valid, valid, confirmed, sample()]
             for event in events:
                 assert event.value and event.key
                 await producer.send_and_wait(prefix + event.topic, event.value, key=event.key)
             await producer.send_and_wait(topics[0], b"poison", key=b"bad")
-            await worker.consume(project, servers, prefix, limit=4)
+            await worker.consume(project, servers, prefix, limit=len(events) + 1)
             await reader.start()
             dlq = await reader.getone()
             assert dlq.value and json.loads(dlq.value)["reason"] == "invalid_event"
             response = await client.get(f"/{index}/_doc/{BOOKING}")
-            assert response.json()["_source"]["status"] == "CANCELLED"
+            document = response.json()["_source"]
+            assert document["status"] == "CANCELLED"
+            assert document["revision"] == 3
+            assert set(document) == {"booking_id", "property_unit_id", "revision", "status"}
         finally:
             await reader.stop()
             await producer.stop()
