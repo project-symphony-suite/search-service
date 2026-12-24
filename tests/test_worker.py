@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
@@ -313,3 +314,23 @@ def test_worker_closes_store_after_broker_failure(monkeypatch: pytest.MonkeyPatc
     assert isinstance(client, httpx.AsyncClient)
     assert client.base_url.host == "store.test"
     assert client.is_closed
+
+
+@pytest.mark.parametrize("kind", ["booking.created"])
+def test_currency_v1(kind: str) -> None:
+    fixture = json.loads(Path(__file__).with_name("currency-v1.json").read_text())
+    message = sample(kind, saga=True)
+    assert message.value
+    body = json.loads(message.value)
+    for code in fixture["supported"] + fixture["rejected"]:
+        body["payload"]["currency"] = code
+        record = Message(message.topic, 0, 0, message.key, json.dumps(body).encode())
+        if code in fixture["supported"]:
+            assert decode(record).payload.currency == code
+        else:
+            project, publish = AsyncMock(), AsyncMock()
+            asyncio.run(deliver(record, project, publish))
+            project.assert_not_awaited()
+            publish.assert_awaited_once()
+            assert publish.await_args is not None
+            assert b"invalid_event" in publish.await_args.args[1]
