@@ -24,7 +24,7 @@ def test_opensearch_adapter_creates_mapping_upserts_and_searches() -> None:
         requests.append(request)
         if request.method == "HEAD":
             return httpx.Response(404)
-        if request.url.path == "/listings_v1/_search":
+        if request.url.path == "/listings_v2/_search":
             return httpx.Response(
                 200,
                 json={
@@ -39,6 +39,7 @@ def test_opensearch_adapter_creates_mapping_upserts_and_searches() -> None:
                                     "description": "Near the beach",
                                     "city": "Goa",
                                     "city_normalized": "goa",
+                                    "currency": "USD",
                                     "price_minor": 9500,
                                 },
                             }
@@ -62,6 +63,7 @@ def test_opensearch_adapter_creates_mapping_upserts_and_searches() -> None:
                 "title": "Quiet coast",
                 "description": "Near the beach",
                 "city": "Goa",
+                "currency": "USD",
                 "price_minor": 9500,
             }
         )
@@ -73,8 +75,8 @@ def test_opensearch_adapter_creates_mapping_upserts_and_searches() -> None:
         assert "city_normalized" not in matches[0][1]
 
     asyncio.run(exercise())
-    assert requests[1].url.path == "/listings_v1"
-    assert requests[2].url.raw_path.startswith(b"/listings_v1/_doc/stay%2F1")
+    assert requests[1].url.path == "/listings_v2"
+    assert requests[2].url.raw_path.startswith(b"/listings_v2/_doc/stay%2F1")
 
 
 def test_redis_search_cache_uses_epoch_and_ttl() -> None:

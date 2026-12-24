@@ -67,7 +67,13 @@ def test_configured_dependencies_are_closed(
                 cache.get.return_value = None
                 assert client.get("/ready").status_code == 503
                 assert client.get("/v1/search/listings").status_code == 503
-                payload = {"id": "1", "title": "Stay", "city": "Goa", "price_minor": 99}
+                payload = {
+                    "id": "1",
+                    "title": "Stay",
+                    "city": "Goa",
+                    "currency": "USD",
+                    "price_minor": 99,
+                }
                 assert client.put("/v1/listings/1", json=payload).status_code == 503
     index.aclose.assert_awaited_once()
     cache.aclose.assert_awaited_once()
@@ -78,7 +84,14 @@ def test_cache_outage_falls_back_to_index(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("REDIS_URL", "redis://cache.test")
     cache = AsyncMock()
     with patch("search_service.app.Redis.from_url", return_value=cache), TestClient(app) as client:
-        payload = {"id": "1", "title": "Stay", "city": "Goa", "price_minor": 99, "description": ""}
+        payload = {
+            "id": "1",
+            "title": "Stay",
+            "city": "Goa",
+            "currency": "USD",
+            "price_minor": 99,
+            "description": "",
+        }
         cache.incr.side_effect = RedisError("offline")
         assert client.put("/v1/listings/1", json=payload).status_code == 200
         cache.get.side_effect = RedisError("offline")
