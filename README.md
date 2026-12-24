@@ -72,3 +72,9 @@ source, tests and coverage tooling. Ruff checks async calls and exception
 handling. Pytest treats warnings as errors. Unit tests must cover more than 95% of lines and more
 than 95% of branches. The gate compares unrounded counts for each metric.
 Integration tests run separately against the dependencies documented above.
+
+## Currency v1
+
+Use exact uppercase codes from [the shared currency fixture](https://github.com/project-symphony-suite/project-symphony/blob/main/contracts/events/currency-v1.json).
+Refresh the local catalog and test fixture together before enabling new codes in producers.
+Legacy bookings without payment fields remain valid. Unsupported codes follow the invalid-event path.

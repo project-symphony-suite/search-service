@@ -12,6 +12,8 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field, StrictInt
 
+from .currency import Currency
+
 GROUP = "ps.search.v1"
 TOPICS = ("ps.booking.v1",)
 
@@ -23,7 +25,7 @@ class Booking(BaseModel):
     revision: StrictInt
     payment_id: UUID | None = None
     amount_minor: StrictInt | None = Field(default=None, gt=0, le=9007199254740991)
-    currency: str | None = Field(default=None, pattern="^[A-Z]{3}$")
+    currency: Currency | None = None
     expires_at: str | None = Field(
         default=None, pattern=r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$"
     )
