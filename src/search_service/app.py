@@ -12,13 +12,13 @@ from typing import Protocol
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, Response
-from pydantic import BaseModel, Field
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
 from search_service.stores import (
     InMemoryListingIndex,
     InMemorySearchCache,
+    ListingDocument,
     ListingIndex,
     OpenSearchListingIndex,
     RedisSearchCache,
@@ -59,14 +59,6 @@ _configure_logging()
 _logger = logging.getLogger("search_service")
 _http_addr = validate_address(os.getenv("HTTP_ADDR", "0.0.0.0:8080"))
 _ = _http_addr
-
-
-class ListingDocument(BaseModel):
-    id: str = Field(min_length=1, max_length=100)
-    title: str = Field(min_length=1, max_length=200)
-    description: str = Field(default="", max_length=2000)
-    city: str = Field(min_length=1, max_length=100)
-    price_minor: int = Field(gt=0)
 
 
 class RedisFactory(Protocol):

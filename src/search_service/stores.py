@@ -11,6 +11,18 @@ import httpx
 from pydantic import BaseModel, Field, FiniteFloat, NonNegativeInt
 from redis.asyncio import Redis
 
+from .currency import Currency
+
+
+class ListingDocument(BaseModel):
+    id: str = Field(min_length=1, max_length=100)
+    title: str = Field(min_length=1, max_length=200)
+    description: str = Field(default="", max_length=2000)
+    city: str = Field(min_length=1, max_length=100)
+    currency: Currency
+    price_minor: int = Field(strict=True, gt=0, le=9007199254740991)
+
+
 Listing = dict[str, object]
 SearchResult = dict[str, object]
 
@@ -60,7 +72,7 @@ class Total(BaseModel):
 
 
 class Hit(BaseModel):
-    source: Listing = Field(alias="_source")
+    source: ListingDocument = Field(alias="_source")
     score: FiniteFloat | None = Field(None, alias="_score")
 
 
@@ -74,12 +86,12 @@ class SearchResponse(BaseModel):
 
 
 class CachedResponse(BaseModel):
-    items: list[Listing]
+    items: list[ListingDocument]
     total: NonNegativeInt
 
 
 class OpenSearchListingIndex:
-    index_name = "listings_v1"
+    index_name = "listings_v2"
 
     def __init__(self, client: httpx.AsyncClient) -> None:
         self._client = client
@@ -98,7 +110,8 @@ class OpenSearchListingIndex:
                             "description": {"type": "text"},
                             "city": {"type": "keyword"},
                             "city_normalized": {"type": "keyword"},
-                            "price_minor": {"type": "long"},
+                            "price_minor": {"type": "long", "coerce": False},
+                            "currency": {"type": "keyword"},
                         },
                     }
                 },
@@ -146,8 +159,7 @@ class OpenSearchListingIndex:
         total = page.total.value if isinstance(page.total, Total) else page.total
         results: list[tuple[float, Listing]] = []
         for hit in page.hits:
-            hit.source.pop("city_normalized", None)
-            results.append((hit.score or 0.0, hit.source))
+            results.append((hit.score or 0.0, hit.source.model_dump()))
         return results, total
 
     async def ready(self) -> None:
@@ -213,7 +225,7 @@ class InMemorySearchCache:
 
 class RedisSearchCache:
     ttl_seconds = 30
-    epoch_key = "ps:search:cache:v1:epoch"
+    epoch_key = "ps:search:cache:v2:epoch"
 
     def __init__(self, client: Redis) -> None:
         self._client = client
@@ -222,7 +234,7 @@ class RedisSearchCache:
         epoch = await self._client.get(self.epoch_key)
         if isinstance(epoch, bytes):
             epoch = epoch.decode("utf-8")
-        return f"ps:search:cache:v1:{epoch or '0'}:{_digest(request_key)}"
+        return f"ps:search:cache:v2:{epoch or '0'}:{_digest(request_key)}"
 
     async def get(self, request_key: str) -> SearchResult | None:
         value = await self._client.get(await self._key(request_key))

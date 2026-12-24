@@ -1,6 +1,6 @@
 # Search Service
 
-Project Symphony's Python search and discovery service. With `OPENSEARCH_URL`, validated listing writes and text/city searches use the versioned `listings_v1` OpenSearch index. With `REDIS_URL`, query results use a 30 second cache-aside cache that is invalidated after listing updates. When either variable is omitted, the service uses an in-memory adapter for isolated development.
+Project Symphony's Python search and discovery service. With `OPENSEARCH_URL`, validated listing writes and text/city searches use the versioned `listings_v2` OpenSearch index. With `REDIS_URL`, query results use a 30 second cache-aside cache that is invalidated after listing updates. When either variable is omitted, the service uses an in-memory adapter for isolated development.
 
 ## Requirements
 
@@ -29,7 +29,7 @@ The server listens on `HTTP_ADDR` (default `0.0.0.0:8080`). `OPENSEARCH_URL` def
 - `PUT /v1/listings/{listingId}`: validates and idempotently upserts one listing document; it invalidates cached search results after a successful index write.
 - `GET /v1/search/listings?q=...&city=...&limit=...`: returns text relevance results from OpenSearch (or the in-memory adapter) and caches them for 30 seconds in Redis (or the in-memory adapter).
 
-Search results are derived data. If Redis is unavailable, reads fall back to the index and cache writes/invalidation are logged; if OpenSearch is unavailable, readiness fails and index/search requests return `503`. The OpenSearch index is versioned as `listings_v1`; rebuild it from source listing data or events when its mapping changes.
+Search results are derived data. If Redis is unavailable, reads fall back to the index and cache writes/invalidation are logged; if OpenSearch is unavailable, readiness fails and index/search requests return `503`. The OpenSearch index is versioned as `listings_v2`; rebuild it from source listing data or events when its mapping changes.
 
 Each response includes `X-Request-ID`. Structured JSON logs include that ID, method, path and status.
 
@@ -78,3 +78,17 @@ Integration tests run separately against the dependencies documented above.
 Use exact uppercase codes from [the shared currency fixture](https://github.com/project-symphony-suite/project-symphony/blob/main/contracts/events/currency-v1.json).
 Refresh the local catalog and test fixture together before enabling new codes in producers.
 Legacy bookings without payment fields remain valid. Unsupported codes follow the invalid-event path.
+
+## Migrating listing prices
+
+Every listing PUT requires a supported currency and a JSON integer price_minor
+from 1 through 9007199254740991. Prices represent minor units of that currency.
+For example, 9500 JPY is 9500 yen. Search never converts amounts.
+
+Before switching reads, pause writes or mirror them to both deployments. Start
+the new deployment off traffic to create listings_v2. Replay each listings_v1
+document through PUT /v1/listings/{id} with the currency verified against the
+source record. Quarantine unknown currencies and invalid amounts. Reconcile IDs,
+prices, currencies and counts before cutover. The v2 Redis namespace ignores
+old cached results. Keep v1 intact for rollback and reconcile intervening writes
+before routing back. No automatic backfill assumes a default currency.
