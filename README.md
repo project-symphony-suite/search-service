@@ -92,3 +92,11 @@ source record. Quarantine unknown currencies and invalid amounts. Reconcile IDs,
 prices, currencies and counts before cutover. The v2 Redis namespace ignores
 old cached results. Keep v1 intact for rollback and reconcile intervening writes
 before routing back. No automatic backfill assumes a default currency.
+
+## Internal HTTP access
+
+Provide a separate random base64url bearer credential per operation (43–128 characters). Missing or invalid configuration disables the operation with 503. Missing, duplicate or incorrect authorization returns 401. Keep credentials outside Git.
+
+- `PUT /v1/listings/{listing_id}` requires `CATALOG_WRITE_TOKEN`.
+
+The public documentation routes are disabled. Health, readiness and metrics remain available to internal probes.

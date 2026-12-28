@@ -74,7 +74,14 @@ def test_configured_dependencies_are_closed(
                     "currency": "USD",
                     "price_minor": 99,
                 }
-                assert client.put("/v1/listings/1", json=payload).status_code == 503
+                assert (
+                    client.put(
+                        "/v1/listings/1",
+                        headers={"Authorization": "Bearer " + "A" * 43},
+                        json=payload,
+                    ).status_code
+                    == 503
+                )
     index.aclose.assert_awaited_once()
     cache.aclose.assert_awaited_once()
 
@@ -93,7 +100,12 @@ def test_cache_outage_falls_back_to_index(monkeypatch: pytest.MonkeyPatch) -> No
             "description": "",
         }
         cache.incr.side_effect = RedisError("offline")
-        assert client.put("/v1/listings/1", json=payload).status_code == 200
+        assert (
+            client.put(
+                "/v1/listings/1", headers={"Authorization": "Bearer " + "A" * 43}, json=payload
+            ).status_code
+            == 200
+        )
         cache.get.side_effect = RedisError("offline")
         assert client.get("/v1/search/listings").json() == {"items": [payload], "total": 1}
 
