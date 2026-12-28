@@ -11,10 +11,11 @@ from datetime import UTC, datetime
 from typing import Protocol
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
+from search_service.access import require_workload
 from search_service.stores import (
     InMemoryListingIndex,
     InMemorySearchCache,
@@ -119,7 +120,9 @@ async def lifespan(application: FastAPI) -> AsyncGenerator[None]:
         await search_cache.close()
 
 
-app = FastAPI(title="Project Symphony Search Service", version="0.1.0", lifespan=lifespan)
+app = FastAPI(
+    title="Project Symphony Search Service", version="0.1.0", lifespan=lifespan, openapi_url=None
+)
 
 
 @app.middleware("http")
@@ -170,7 +173,9 @@ async def metrics() -> Response:
     return Response(content=body, media_type="text/plain; version=0.0.4; charset=utf-8")
 
 
-@app.put("/v1/listings/{listing_id}")
+@app.put(
+    "/v1/listings/{listing_id}", dependencies=[Depends(require_workload("CATALOG_WRITE_TOKEN"))]
+)
 async def index_listing(
     listing_id: str, document: ListingDocument, request: Request
 ) -> dict[str, str]:

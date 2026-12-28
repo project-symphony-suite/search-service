@@ -45,7 +45,9 @@ def test_listing_index_and_search_are_ranked(client: TestClient) -> None:
         "currency": "USD",
         "price_minor": 9500,
     }
-    indexed = client.put("/v1/listings/stay-1", json=payload)
+    indexed = client.put(
+        "/v1/listings/stay-1", headers={"Authorization": "Bearer " + "A" * 43}, json=payload
+    )
     assert indexed.status_code == 200
     response = client.get("/v1/search/listings", params={"q": "coastal beach", "city": "Goa"})
     assert response.status_code == 200
@@ -56,6 +58,7 @@ def test_listing_index_and_search_are_ranked(client: TestClient) -> None:
 def test_listing_index_rejects_invalid_values(client: TestClient) -> None:
     response = client.put(
         "/v1/listings/stay-2",
+        headers={"Authorization": "Bearer " + "A" * 43},
         json={"id": "stay-2", "title": "", "city": "Goa", "currency": "USD", "price_minor": 0},
     )
     assert response.status_code == 422
@@ -69,7 +72,9 @@ def test_listing_index_rejects_path_id_mismatch(client: TestClient) -> None:
         "currency": "USD",
         "price_minor": 9500,
     }
-    response = client.put("/v1/listings/path-id", json=payload)
+    response = client.put(
+        "/v1/listings/path-id", headers={"Authorization": "Bearer " + "A" * 43}, json=payload
+    )
     assert response.status_code == 400
 
 
@@ -102,7 +107,11 @@ def test_opensearch_indexes_and_returns_a_listing(client: TestClient) -> None:
         "currency": "USD",
         "price_minor": 8700,
     }
-    indexed = client.put("/v1/listings/phase4-opensearch-listing", json=payload)
+    indexed = client.put(
+        "/v1/listings/phase4-opensearch-listing",
+        headers={"Authorization": "Bearer " + "A" * 43},
+        json=payload,
+    )
     assert indexed.status_code == 200
     response = client.get(
         "/v1/search/listings",
@@ -129,11 +138,25 @@ def test_redis_search_cache_is_invalidated_after_upsert(client: TestClient) -> N
         "title": "Revised Harbor Place",
         "description": "A quiet harbor apartment",
     }
-    assert client.put(f"/v1/listings/{listing_id}", json=first).status_code == 200
+    assert (
+        client.put(
+            f"/v1/listings/{listing_id}",
+            headers={"Authorization": "Bearer " + "A" * 43},
+            json=first,
+        ).status_code
+        == 200
+    )
     params = {"q": "cedar lantern", "city": "test city"}
     assert client.get("/v1/search/listings", params=params).json()["total"] == 1
     assert client.get("/v1/search/listings", params=params).json()["total"] == 1
-    assert client.put(f"/v1/listings/{listing_id}", json=updated).status_code == 200
+    assert (
+        client.put(
+            f"/v1/listings/{listing_id}",
+            headers={"Authorization": "Bearer " + "A" * 43},
+            json=updated,
+        ).status_code
+        == 200
+    )
     result = client.get("/v1/search/listings", params=params)
     assert result.status_code == 200
     assert result.json()["total"] == 0
@@ -149,7 +172,12 @@ def test_cached_response_avoids_second_search(client: TestClient) -> None:
 @pytest.mark.parametrize("amount", [True, False, "9500", 1.0, 1.2, 0, -1, 9007199254740992])
 def test_strict_listing_price(client: TestClient, amount: object) -> None:
     doc = {"id": "a", "title": "Inn", "city": "Kyoto", "price_minor": amount, "currency": "JPY"}
-    assert client.put("/v1/listings/a", json=doc).status_code == 422
+    assert (
+        client.put(
+            "/v1/listings/a", headers={"Authorization": "Bearer " + "A" * 43}, json=doc
+        ).status_code
+        == 422
+    )
     assert client.get("/v1/search/listings").json()["total"] == 0
 
 
@@ -162,15 +190,36 @@ def test_reindex_requires_verified_currency(client: TestClient) -> None:
         "city_normalized": "kyoto",
     }
     path = "/v1/listings/a"
-    assert client.put(path, json=legacy).status_code == 422
+    assert (
+        client.put(path, headers={"Authorization": "Bearer " + "A" * 43}, json=legacy).status_code
+        == 422
+    )
     for code in ["ZZZ", "usd", ""]:
-        assert client.put(path, json={**legacy, "currency": code}).status_code == 422
-    assert client.put(path, json={**legacy, "currency": "JPY"}).status_code == 200
+        assert (
+            client.put(
+                path,
+                headers={"Authorization": "Bearer " + "A" * 43},
+                json={**legacy, "currency": code},
+            ).status_code
+            == 422
+        )
+    assert (
+        client.put(
+            path,
+            headers={"Authorization": "Bearer " + "A" * 43},
+            json={**legacy, "currency": "JPY"},
+        ).status_code
+        == 200
+    )
     item = client.get("/v1/search/listings").json()["items"][0]
     assert (item["currency"], item["price_minor"]) == ("JPY", 9500)
     assert "city_normalized" not in item
     for amount in [1, 9007199254740991]:
         assert (
-            client.put(path, json={**legacy, "currency": "KWD", "price_minor": amount}).status_code
+            client.put(
+                path,
+                headers={"Authorization": "Bearer " + "A" * 43},
+                json={**legacy, "currency": "KWD", "price_minor": amount},
+            ).status_code
             == 200
         )
